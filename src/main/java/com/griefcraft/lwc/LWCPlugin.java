@@ -45,12 +45,16 @@ import com.griefcraft.util.VersionUtil;
 import com.griefcraft.util.locale.LWCResourceBundle;
 import com.griefcraft.util.locale.LocaleClassLoader;
 import com.griefcraft.util.locale.UTF8Control;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.AdvancedPie;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -61,7 +65,6 @@ import java.io.InputStreamReader;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -70,10 +73,16 @@ import java.util.PropertyResourceBundle;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.jar.JarFile;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class LWCPlugin extends JavaPlugin {
+
+    private static final List<String> STARTUP_LOGO = List.of(
+            "  _       __          __   _____ ",
+            " | |      \\ \\        / /  / ____|",
+            " | |       \\ \\  /\\  / /  | |     ",
+            " | |        \\ \\/  \\/ /   | |     ",
+            " | |____     \\  /\\  /    | |____ ",
+            " |______|     \\/  \\/      \\_____|");
 
     /**
      * The LWC instance
@@ -349,26 +358,37 @@ public class LWCPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        lwc = new LWC(this);
-        preload();
+        boolean paper = isPaper();
+        boolean loaded = false;
+        try {
+            enablePlugin(paper);
+            loaded = isEnabled();
+        } finally {
+            logStartupBanner(paper, loaded);
+        }
+    }
 
-        // make sure this is a safe version
-        Set<String> unsupportedVersions = new HashSet<>(Arrays.asList("1.8", "1.9", "1.10", "1.11", "1.12"));
-        Matcher matcher = Pattern.compile("\\d[.]\\d+").matcher(Bukkit.getVersion());
-        if (matcher.find() && unsupportedVersions.contains(matcher.group())) {
-            this.log("  _       __          __   _____ ");
-            this.log(" | |      \\ \\        / /  / ____|");
-            this.log(" | |       \\ \\  /\\  / /  | |     ");
-            this.log(" | |        \\ \\/  \\/ /   | |     ");
-            this.log(" | |____     \\  /\\  /    | |____ ");
-            this.log(" |______|     \\/  \\/      \\_____|");
-            this.log("");
-            this.log("This version of LWCX is not compatible with MineCraft " + matcher.group());
-            this.log("LWCX 2.0.0 and above can only be used on servers running MineCraft 1.13+");
-            this.log("Please download an older version of the plugin at " + this.getDescription().getWebsite());
-            this.getServer().getPluginManager().disablePlugin(this);
+    private void enablePlugin(boolean paper) {
+        if (!paper) {
+            getLogger().severe("Air-LWCX requires Paper or a compatible Paper fork.");
+            getServer().getPluginManager().disablePlugin(this);
             return;
         }
+
+        String apiVersion = getDescription().getAPIVersion();
+        String[] apiVersionParts = apiVersion.split("\\.");
+        int major = Integer.parseInt(apiVersionParts[0]);
+        int minor = Integer.parseInt(apiVersionParts[1]);
+        int patch = apiVersionParts.length == 3 ? Integer.parseInt(apiVersionParts[2]) : -1;
+        if (!VersionUtil.isAtLeast(major, minor, patch)) {
+            this.log("Air-LWCX " + getDescription().getVersion() + " requires Minecraft API " + apiVersion + " or newer.");
+            this.log("Detected Minecraft version: " + Bukkit.getMinecraftVersion());
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        lwc = new LWC(this);
+        preload();
 
         Metrics m = new Metrics(this, 5180);
 
@@ -405,12 +425,44 @@ public class LWCPlugin extends JavaPlugin {
         LWCInfo.setVersion(getDescription().getVersion());
         LWC.ENABLED = true;
 
+        messageParser = null;
         loadLocales();
+        if (messageParser == null) {
+            throw new IllegalStateException("Could not load the Air-LWCX language resources");
+        }
         loadDatabase();
 
         // Load the rest of LWC
         lwc.load();
-        registerEvents();
+        if (isEnabled()) {
+            registerEvents();
+        }
+    }
+
+    private void logStartupBanner(boolean paper, boolean loaded) {
+        String status = loaded ? "Loaded successfully" : "Failed to load";
+        ConsoleCommandSender console = getServer().getConsoleSender();
+        for (String line : STARTUP_LOGO) {
+            sendBannerLine(console, "[LWC] " + line.stripTrailing(), paper, loaded);
+        }
+        sendBannerLine(console, "[LWC] Air-LWCX " + getDescription().getVersion() + " | " + status, paper, loaded);
+    }
+
+    private void sendBannerLine(ConsoleCommandSender console, String line, boolean paper, boolean loaded) {
+        if (paper) {
+            console.sendMessage(Component.text(line, loaded ? NamedTextColor.GREEN : NamedTextColor.RED));
+        } else {
+            console.sendMessage(ChatColor.RED + line + ChatColor.RESET);
+        }
+    }
+
+    private boolean isPaper() {
+        try {
+            Class.forName("io.papermc.paper.configuration.Configuration", false, getClassLoader());
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     /**

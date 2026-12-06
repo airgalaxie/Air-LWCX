@@ -1715,7 +1715,7 @@ public class LWC {
             }
             physicalDatabase.load();
         } catch (Exception e) {
-            e.printStackTrace();
+            throw new IllegalStateException("Could not load the Air-LWCX database", e);
         }
 
         // check any major conversions
